@@ -31,8 +31,10 @@
               wild
 	      pkgconf
 	      libuv
+	      uriparser
             ];
-
+	    
+	    hardeningDisable = [ "all" ];
             shellHook = ''
               cat <<EOF > .clangd
               # Generated automatically by Nix. Do not commit to git.
