@@ -1,0 +1,7 @@
+build/
+.envrc
+.clangd/
+.clice/
+.direnv/
+.clangd
+test-cert/
