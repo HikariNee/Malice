@@ -1,9 +1,96 @@
 #include <uvw.hpp>
 #include <print>
 #include <uriparser/Uri.h>
+#include <wolfssl/options.h>
+#include <wolfssl/ssl.h>
 
 // TODO: global string allocator thingy. use a mutable std::string for now.
 std::string g_buf;
+
+struct WolfContext {
+  WOLFSSL_CTX* ctx;
+
+  WolfContext()
+  {
+    wolfSSL_Init();
+    this->ctx = wolfSSL_CTX_new(wolfTLSv1_2_server_method());
+
+    if (!this->ctx) throw std::runtime_error("WolfSSL could not be initialized.");
+  }
+
+  auto load_certificate(const std::string& path)
+  {
+    if (wolfSSL_CTX_use_certificate_file(this->ctx, path.c_str(), SSL_FILETYPE_PEM) != SSL_SUCCESS) {
+      throw std::runtime_error("Failed to load certificate.. is the path correct?");
+    }
+  }
+
+  auto load_key(const std::string& path)
+  {
+    if (wolfSSL_CTX_use_PrivateKey_file(this->ctx, path.c_str(), SSL_FILETYPE_PEM) != SSL_SUCCESS) {
+      throw std::runtime_error("Failed to load private key.. is the path correct?");
+    }
+  }
+
+  ~WolfContext()
+  {
+    wolfSSL_Cleanup();
+    wolfSSL_CTX_free(this->ctx);
+  }
+};
+
+struct Connection {
+  enum class TLS_State { IS_SHAKING_HANDS, ACTIVE, CLOSED };
+  std::shared_ptr<uvw::tcp_handle> handle;
+  std::vector<char> recv_buf;
+  std::vector<char> write_buf;
+  TLS_State state = TLS_State::IS_SHAKING_HANDS;
+  
+  WOLFSSL* ssl;
+
+  Connection(std::shared_ptr<uvw::tcp_handle> handle, std::shared_ptr<WolfContext> context) : handle(handle)
+  {
+    this->ssl = wolfSSL_new(context->ctx);
+
+    if (!this->ssl)
+      throw std::runtime_error("Could not create a WOLFSSL object.");
+    
+    wolfSSL_SetIOWriteCtx(this->ssl, this);
+    wolfSSL_SetIOReadCtx(this->ssl, this);
+    wolfSSL_set_accept_state(this->ssl);
+
+    wolfSSL_SSLSetIORecv(this->ssl, [](WOLFSSL* ssl, char* buf, int sz, void* ctx) -> int {
+      Connection* conn = reinterpret_cast<Connection*>(ctx);	
+      auto size = conn->recv_buf.size() <= sz ? size : sz;
+
+      if (size == 0)
+	return WOLFSSL_CBIO_ERR_WANT_READ;
+
+      memcpy(buf, conn->recv_buf.data(), size);
+      conn->recv_buf.erase(conn->recv_buf.begin(), conn->recv_buf.begin() + size);
+
+      return size;
+    });
+
+    wolfSSL_SSLSetIOSend(this->ssl, [](WOLFSSL* ssl, char* buf, int sz, void* ctx) -> int {
+      Connection* conn = reinterpret_cast<Connection*>(ctx);
+      auto size = conn->write_buf.size() <= sz ? size : sz;
+
+      if (size == 0)
+	return WOLFSSL_CBIO_ERR_WANT_WRITE;
+
+      memcpy(conn->write_buf.data(), buf, size);
+      conn->write_buf.erase(conn->write_buf.begin(), conn->write_buf.begin() + size);
+
+      return size;
+    });
+  }
+
+  ~Connection()
+  {
+    wolfSSL_free(ssl);
+  }
+};
 
 // SAFETY: If you're not me, do not use this.
 auto uri_to_string_view(const UriTextRangeStructA& data) -> std::string_view
@@ -22,64 +109,23 @@ auto uri_to_string_view(const UriTextRangeStructA& data) -> std::string_view
 auto handle(const uvw::listen_event&, uvw::tcp_handle& srv) -> void
 {
   auto client = srv.parent().resource<uvw::tcp_handle>();
+  auto context = srv.data<WolfContext>();
+  client->data(std::make_shared<Connection>(client, context));
 
   client->on<uvw::end_event>([](const uvw::end_event &, uvw::tcp_handle &client) { client.close(); });
   client->on<uvw::data_event>([](const uvw::data_event &event, uvw::tcp_handle &client) {
+    auto conn = client.data<Connection>();
+    conn->recv_buf.insert(conn->recv_buf.begin(), event.data.get(), event.data.get() + event.length);
+    std::println("{}", conn->recv_buf);
 
-      if (event.length == 0) {
-	std::println("Fucked up message sent. Closing connection.");
-	client.close();
-	return;
-      }
- 
-      std::println("{}", std::string{event.data.get(), event.length});
+    if (conn->state == Connection::TLS_State::IS_SHAKING_HANDS) {
+      // TODO: fill this stuff in tomorrow.
+      conn->state == Connection::TLS_State::ACTIVE;
+      return;
+    }
 
-      // Check if the data we got is terminated.
-      bool is_terminated = (event.data[event.length - 1] == '\n' && event.data[event.length - 2] == '\r') ? true : false;
-    
-      if (!is_terminated) {
-	g_buf += std::string{event.data.get(), event.length};
-	client.read();
-	return;
-      }
-      
-      // Null terminate the string for uriparser.
-      if (is_terminated) g_buf += std::string{event.data.get(), event.length - 2};
-
-      if (g_buf.length() > 1024) {
-	std::println("Received a URI > 1024 bytes. Rejecting.");
-	client.close();
-	return;
-      }
-
-      g_buf += '\0';
-
-      UriUriA uri;
-      const char* error_position;
-      if (uriParseSingleUriA(&uri, g_buf.data(), &error_position) != URI_SUCCESS) {
-	std::println("Fuck kinda (y)URI did you give me?", g_buf);
-	client.close();
-	return;
-      }
-      
-      // A request is to be rejected if 
-      // 1) Scheme is not gemini
-      // 2) contains a fragment portion
-      // 3) contains a user_info portion
-      if (uri_to_string_view(uri.scheme) != "gemini"
-	  || uri_to_string_view(uri.fragment) != ""
-	  || uri_to_string_view(uri.userInfo) != "")
-      {
-	std::println("URI not formed according to specification.");
-	client.close();
-	return;
-      }
-      
-      // TODO: add the response stuff.
-      
-      client.close();
-      uriFreeUriMembersA(&uri);
-      });
+    return;
+  });
 
   srv.accept(*client);
   client->read();
@@ -89,6 +135,13 @@ auto main() -> int
 {
   auto loop = uvw::loop::get_default();
   auto tcp  = loop->resource<uvw::tcp_handle>();
+
+  tcp->data(std::make_shared<WolfContext>());
+
+  std::shared_ptr<WolfContext> data = tcp->data<WolfContext>();
+  data->load_certificate("test-cert/cert.pem");
+  data->load_key("test-cert/key.pem");
+  data = nullptr;
 
   tcp->on<uvw::error_event>([](const uvw::error_event&, uvw::tcp_handle&){ return 0; });
   tcp->on<uvw::listen_event>(handle);

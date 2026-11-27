@@ -22,7 +22,19 @@ FetchContent_Declare(
 
 FetchContent_MakeAvailable(uvw)
 
+FetchContent_Declare(
+  wolfssl
+  GIT_REPOSITORY https://github.com/wolfSSL/wolfssl
+  GIT_TAG 3c5eead44904df64e6a5a1f4ebdce377d35a849a
+)
+
+set(WOLFSSL_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(WOLFSSL_CRYPT_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+
+FetchContent_MakeAvailable(wolfssl)
+
 add_executable(mc src/main.cpp)
 target_include_directories(mc PRIVATE ${LIBUV_INCLUDE_DIRS})
-target_link_libraries(mc PRIVATE uvw::uvw PkgConfig::LIBUV uriparser::uriparser)
+target_link_libraries(mc PRIVATE uvw::uvw PkgConfig::LIBUV uriparser::uriparser wolfssl::wolfssl)
 target_link_options(mc PRIVATE "-fuse-ld=wild")
