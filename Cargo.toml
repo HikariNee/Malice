@@ -1,0 +1,17 @@
+[package]
+name = "malice"
+version = "0.1.0"
+edition = "2024"
+
+[unstable]
+codegen-backend = true
+
+[profile.dev]
+codegen-backend = "cranelift"
+
+[dependencies]
+anyhow = "1.0.105"
+fluent-uri = "0.4.1"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = [ "full" ] }
+tokio-native-tls = "0.3.1"

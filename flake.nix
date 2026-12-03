@@ -1,11 +1,14 @@
 {
-  description = "C++ development environment";
+  description = "Rust development environment";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+    rust-overlay.url = "github:oxalica/rust-overlay";
+    rust-overlay.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { nixpkgs, ... }:
+  outputs = { nixpkgs, rust-overlay, ... }:
     let
       systems = [
         "x86_64-linux"
@@ -15,38 +18,26 @@
       ];
 
       forAllSystems = nixpkgs.lib.genAttrs systems;
+      overlays = [ (import rust-overlay) ];
     in
     {
       devShells = forAllSystems (system:
         let
-          pkgs = import nixpkgs { inherit system; };
+          pkgs = import nixpkgs { inherit system overlays; };
+	  toolchain = (pkgs.rust-bin.selectLatestNightlyWith (toolchain: toolchain.default.override {
+		extensions = [ "rust-src" "rustc-codegen-cranelift-preview" "rust-analyzer" ]; 
+	  }));
         in
         {
           default = pkgs.mkShell {
             packages = with pkgs; [
-              gcc
-              cmake
-              clang-tools
-              gdb
-              wild
+	      wild
+	      toolchain
+	      openssl
 	      pkgconf
-	      libuv
-	      uriparser
             ];
 	    
 	    hardeningDisable = [ "all" ];
-            shellHook = ''
-              cat <<EOF > .clangd
-              # Generated automatically by Nix. Do not commit to git.
-              CompileFlags:
-		Compiler: g++
-		CompilationDatabase: build/
-                Add: 
-                  - "--query-driver=${pkgs.gcc}/bin/g++,${pkgs.gcc}/bin/gcc"
-		  - "-std=c++26"
-              EOF
-              echo "Nix: Generated .clangd with query-driver pointing to GCC."
-          '';
         };
       });
     };
