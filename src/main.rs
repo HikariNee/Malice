@@ -1,6 +1,6 @@
 use fluent_uri::{Uri};
 use thiserror::Error;
-use tokio::{io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader, AsyncWriteExt}, net::TcpListener};
+use tokio::{fs::File, io::{self, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader}, net::TcpListener};
 use std::{env, path::Path, sync::Arc};
 use anyhow::{anyhow, Result};
 use tokio_native_tls::{TlsAcceptor, TlsStream, native_tls::{self, Identity}};
@@ -41,16 +41,24 @@ async fn serve<S>(mut stream: TlsStream<S>) -> Result<(), anyhow::Error>
     }
     
     if uri.path().is_empty() || uri.path() == "/" {
-        let file_to_serve = std::fs::read("index.gmi")?;
-        stream.write_all(&[b"20 text/gemini \r\n", file_to_serve.as_slice()].concat()).await?;
+        stream.write_all(b"20 text/gemini\r\n").await?;
+        match File::open("index.gmi").await {
+            Ok(mut content) => {
+                stream.write_all(b"20 text/gemini\r\n").await?;
+                io::copy(&mut content, &mut stream).await?;
+            },
+            Err(_) => { stream.write_all(b"51 not found \r\n").await?; }
+        }
     } else {
         let cwd = env::current_dir()?;
         let path = Path::new::<str>(uri.path().as_ref()).strip_prefix("/")?;
-        println!("{:?}", cwd.as_path().join(path));
-        let file_to_serve = std::fs::read(cwd.as_path().join(path));
+        let file_to_serve = cwd.as_path().join(path);
 
-        match file_to_serve {
-            Ok(content) => { stream.write_all(&[b"20 text/gemini\r\n", content.as_slice()].concat()).await?; },
+        match File::open(file_to_serve).await {
+            Ok(mut content) => { 
+                stream.write_all(b"20 text/gemini\r\n").await?;
+                io::copy(&mut content, &mut stream).await?;
+            },
             Err(_) => { stream.write_all(b"51 not found \r\n").await?; }
         }
     }
