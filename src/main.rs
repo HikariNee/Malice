@@ -1,37 +1,58 @@
 use fluent_uri::{Uri};
 use thiserror::Error;
-use tokio::{io::{AsyncBufReadExt, AsyncRead,BufReader}, net::TcpListener};
-use std::{sync::Arc};
+use tokio::{io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader, AsyncWriteExt}, net::TcpListener};
+use std::{env, path::Path, sync::Arc};
 use anyhow::{anyhow, Result};
-use tokio_native_tls::{TlsAcceptor, native_tls::{self, Identity}};
+use tokio_native_tls::{TlsAcceptor, TlsStream, native_tls::{self, Identity}};
 
 #[derive(Error, Debug)]
-pub enum ConnectionError {
+pub enum ConnectionStatus {
     #[error("Stream EOF")]
     StreamClosed,
     #[error("Invalid Input")]
     InvalidInput,
+    #[error("Current working directory non-existent")]
+    CwdMissing,
 }
 
-async fn serve<S>(mut stream: BufReader<S>) -> Result<(), anyhow::Error>
-    where S: AsyncRead + Unpin
+async fn serve<S>(mut stream: TlsStream<S>) -> Result<(), anyhow::Error>
+    where S: AsyncRead + Unpin + AsyncWrite + AsyncWriteExt
 {
+    let mut bufread = BufReader::new(&mut stream);
     let mut buf: String = String::new();
-    let bytes_read = stream.read_line(&mut buf).await?;
+    let bytes_read = bufread.read_line(&mut buf).await?;
     
     if !buf.ends_with("\r\n") || bytes_read == 0 {
-        return Err(anyhow!(ConnectionError::StreamClosed));
+        return Err(anyhow!(ConnectionStatus::StreamClosed));
     }
-   
+    
+    // remove the /r/n characters
+    buf.truncate(buf.len() - 2);
+
     let Ok(uri) = Uri::parse(buf) else {
-        return Err(anyhow!(ConnectionError::InvalidInput));
+        return Err(anyhow!(ConnectionStatus::InvalidInput));
     };
 
     if uri.has_fragment() 
         || uri.authority().is_some_and(|a| a.has_userinfo())
         || uri.scheme().as_str() != "gemini"
     {
-        return Err(anyhow!(ConnectionError::InvalidInput));
+        return Err(anyhow!(ConnectionStatus::InvalidInput));
+    }
+    
+    if uri.path().is_empty() || uri.path() == "/" {
+        let file_to_serve = std::fs::read("index.gmi")?;
+        stream.write_all(&[b"20 text/gemini \r\n", file_to_serve.as_slice()].concat()).await?;
+    } else {
+        let cwd = env::current_dir()?;
+        let path = Path::new::<str>(uri.path().as_ref()).strip_prefix("/")?;
+        println!("{:?}", cwd.as_path().join(path));
+        let file_to_serve = std::fs::read(cwd.as_path().join(path));
+
+        match file_to_serve {
+            Ok(content) => { stream.write_all(&[b"20 text/gemini\r\n", content.as_slice()].concat()).await?; },
+            Err(_) => { stream.write_all(b"51 not found \r\n").await?; }
+        }
     }
 
     Ok(())
@@ -54,9 +75,8 @@ async fn main() -> Result<(), anyhow::Error> {
                 tokio::spawn(async move {
                     // TODO: remove unwrap and handle this more gracefully.
                     let stream = acceptor.accept(_stream).await.unwrap();
-                    let reader = BufReader::new(stream);
                     println!("Connection from {}", addr);
-                    serve(reader).await.unwrap()
+                    serve(stream).await.unwrap()
                 });
             },
 

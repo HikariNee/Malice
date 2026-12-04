@@ -1,0 +1,22 @@
+# Welcome to My Gemini Capsule
+
+Hello, traveler! You've landed on my corner of the small web. No ads, no tracking, no JavaScript—just plain text and ideas.
+
+## About Me
+I'm a developer and tinkerer interested in systems programming, minimalist computing, and writing tools that stay out of the way.
+
+> "Simplicity is about subtracting the obvious and adding the meaningful." — John Maeda
+
+## Navigation
+=> /about.gmi About & Setup
+=> /gemlog/ Gemlog (Microblog)
+=> /projects.gmi Code & Projects
+=> /links.gmi Cool Capsules & Bookmarks
+
+## Recent Gemlog Entries
+=> /gemlog/2026-12-04-hello-gemini.gmi 2026-12-04 - Setting up my first capsule
+=> /gemlog/2026-11-28-rust-slices.gmi 2026-11-28 - Notes on Rust memory and slices
+
+## Elsewhere
+=> https://example.com My Web Mirror (HTTPS)
+=> mailto:you@example.com Send me an email
