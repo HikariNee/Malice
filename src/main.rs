@@ -15,6 +15,14 @@ pub enum ConnectionStatus {
     CwdMissing,
 }
 
+async fn write_gemini<V,U>(mut content: &mut V, mut stream: &mut U) -> Result<(), anyhow::Error>
+    where V: AsyncRead + Unpin, U: AsyncWrite + Unpin
+{
+    stream.write_all(b"20 text/gemini\r\n").await?;
+    io::copy(&mut content, &mut stream).await?;
+    Ok(())
+}
+
 async fn serve<S>(mut stream: TlsStream<S>) -> Result<(), anyhow::Error>
     where S: AsyncRead + Unpin + AsyncWrite + AsyncWriteExt
 {
@@ -41,26 +49,14 @@ async fn serve<S>(mut stream: TlsStream<S>) -> Result<(), anyhow::Error>
     }
     
     if uri.path().is_empty() || uri.path() == "/" {
-        stream.write_all(b"20 text/gemini\r\n").await?;
-        match File::open("index.gmi").await {
-            Ok(mut content) => {
-                stream.write_all(b"20 text/gemini\r\n").await?;
-                io::copy(&mut content, &mut stream).await?;
-            },
-            Err(_) => { stream.write_all(b"51 not found \r\n").await?; }
-        }
+        let mut content = File::open("index.gmi").await?;
+        write_gemini(&mut content, &mut stream).await?;
     } else {
         let cwd = env::current_dir()?;
         let path = Path::new::<str>(uri.path().as_ref()).strip_prefix("/")?;
         let file_to_serve = cwd.as_path().join(path);
-
-        match File::open(file_to_serve).await {
-            Ok(mut content) => { 
-                stream.write_all(b"20 text/gemini\r\n").await?;
-                io::copy(&mut content, &mut stream).await?;
-            },
-            Err(_) => { stream.write_all(b"51 not found \r\n").await?; }
-        }
+        let mut content = File::open(file_to_serve).await?;
+        write_gemini(&mut content, &mut stream).await?;
     }
 
     Ok(())
